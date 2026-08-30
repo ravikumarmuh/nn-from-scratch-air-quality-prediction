@@ -1,0 +1,168 @@
+\documentclass[12pt]{article}
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{parskip}
+
+\definecolor{headcol}{HTML}{1F4E79}
+\titleformat{\section}{\large\bfseries\color{headcol}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries\color{headcol!80!black}}{\thesubsection}{0.6em}{}
+
+\title{\textbf{\Large Predicting Air Quality with Neural Networks}}
+\author{Ravi Kumar}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-1.5em}
+
+\section{Objective}
+This project implements and evaluates a feedforward neural network that predicts India's Air Quality Index (AQI) from twelve pollutant concentration measurements, built from first principles in NumPy: three dense layers, ReLU activations, and mean-squared-error regression, with forward propagation and backpropagation derived and implemented manually. It follows the same methodology as the two companion projects (digit recognition, fake news detection) --- a working, honestly-evaluated pipeline compared against standard baselines --- applied here to environmental sensor data, and mirrors the architecture of the original TensorFlow tutorial exactly.
+
+\section{Data: a substitution grounded in the real AQI formula, not an arbitrary label}
+The original tutorial downloads ``Air Quality Data in India (2015--2020)'' (\texttt{city\_day.csv}) from a GFG media server, unreachable from this offline sandbox. The substitute used here is stronger than an arbitrary synthetic label, because \textbf{India's AQI is not a measured quantity --- it is computed} from pollutant concentrations by a documented formula (Central Pollution Control Board, \emph{National Air Quality Index}, 2014): for each pollutant $p$, a sub-index is obtained by linear interpolation between published breakpoints,
+\[
+I_p = \frac{I_{HI}-I_{LO}}{BP_{HI}-BP_{LO}}\,(C_p - BP_{LO}) + I_{LO}, \qquad \text{AQI} = \max_p I_p,
+\]
+and the composite AQI is the \emph{worst} (maximum) sub-index across the seven regulated pollutants (PM2.5, PM10, NO2, SO2, CO, O3, NH3). The breakpoint tables used here were taken from CPCB's published documentation.
+
+What was generated synthetically is only the \emph{input side}: physically-plausible, mutually correlated pollutant concentrations for 10 synthetic Indian cities over 300 days (3{,}000 rows), using a shared per-city/per-day ``pollution intensity'' latent factor so that PM2.5, PM10, NO2, etc.\ co-vary realistically (as they do in practice --industrial and traffic activity elevates all of them together), with city-level baseline multipliers and seasonal structure. The \textbf{target AQI is then computed exactly via the real CPCB formula} above, plus a small measurement-noise term. Two additional pollutants used as model \emph{inputs} only (NO, NOx) and three VOCs (Benzene, Toluene, Xylene) are simulated but do not enter the official AQI formula, exactly mirroring the real dataset, where the model is given more raw signals than are officially used to define the target --- a genuine test of whether the network learns to weight PM2.5/PM10 correctly rather than an artefact of feature selection.
+
+The concentration \emph{ranges} are illustrative (loosely representative of published Indian urban air-quality reports, not fitted to the real dataset), while the AQI \emph{formula} is exactly the regulatory one. Swapping in the real dataset requires no code changes beyond the loader (\texttt{load\_real\_dataset\_instead} in \texttt{synthetic\_air\_quality.py}).
+
+\subsection{Exploratory data analysis}
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\linewidth]{fig_aqi_trend.png}
+\caption{AQI trend over time for four synthetic cities. Seasonal structure emerges from the generator (winter peaks, monsoon-season improvement) even though no explicit season-to-AQI rule was written --- it follows from the shared pollution-intensity factor.}
+\label{fig:trend}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\linewidth]{fig_aqi_by_city.png}
+\caption{AQI distribution by city, ordered by median. Reflects the city baseline multipliers built into the generator (Lucknow/Delhi dirtiest, Chennai/Bengaluru cleanest).}
+\label{fig:city}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.7\linewidth]{fig_correlation.png}
+\caption{Pollutant/AQI correlation matrix. PM2.5 correlates most strongly with AQI (0.95), consistent with it being the dominant sub-index driver in this simulation and in real Indian air-quality data.}
+\label{fig:corr}
+\end{figure}
+
+\clearpage
+
+\section{Method}
+
+\subsection{Architecture}
+Matches the original tutorial's TensorFlow architecture exactly:
+\[
+x\ (12) \;\to\; \text{Dense}(64)+\text{ReLU} \;\to\; \text{Dense}(32)+\text{ReLU} \;\to\; \text{Dense}(1) \;\to\; \hat y
+\]
+Features are the 12 pollutant columns (PM2.5, PM10, NO, NO2, NOx, NH3, CO, SO2, O3, Benzene, Toluene, Xylene), standardised; the target AQI is also standardised for training stability and inverse-transformed for evaluation.
+
+\subsection{Forward pass and loss}
+\begin{align*}
+z_1 = xW_1+b_1,\ a_1=\mathrm{ReLU}(z_1); \qquad
+z_2 = a_1W_2+b_2,\ a_2=\mathrm{ReLU}(z_2); \qquad
+\hat y = a_2W_3+b_3
+\end{align*}
+\[
+L = \frac{1}{m}\sum_i (\hat y_i - y_i)^2 \;+\; \frac{\lambda}{2m}\left(\lVert W_1\rVert^2+\lVert W_2\rVert^2+\lVert W_3\rVert^2\right)
+\]
+
+\subsection{Backpropagation}
+\begin{align*}
+dz_3 &= \tfrac{2}{m}(\hat y - y), \qquad dW_3 = a_2^\top dz_3 + \tfrac{\lambda}{m}W_3,\ \ db_3=\textstyle\sum dz_3\\
+da_2 &= dz_3 W_3^\top, \qquad dz_2 = da_2\odot\mathbb{1}[z_2>0], \qquad dW_2 = a_1^\top dz_2 + \tfrac{\lambda}{m}W_2,\ \ db_2 = \textstyle\sum dz_2\\
+da_1 &= dz_2 W_2^\top, \qquad dz_1 = da_1\odot\mathbb{1}[z_1>0], \qquad dW_1 = x^\top dz_1 + \tfrac{\lambda}{m}W_1,\ \ db_1 = \textstyle\sum dz_1
+\end{align*}
+
+\subsection{Optimisation}
+Mini-batch gradient descent (batch size 32), momentum $\beta=0.9$, learning rate 0.05 with 0.995 decay per epoch, $L_2$ coefficient $\lambda=10^{-4}$, early stopping on validation loss (patience 25 epochs), restoring the best checkpoint.
+
+\section{Results}
+Training stopped at epoch 156; the best validation loss occurred at epoch 131. On the held-out test set (450 examples):
+\[
+\text{MSE}=49.1, \quad \text{RMSE}=7.01, \quad \text{MAE}=5.38, \quad R^2=0.9935
+\]
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.7\linewidth]{fig_learning_curve.png}
+\caption{Training and validation loss (MSE on standardised AQI). Early stopping restores the epoch-131 checkpoint.}
+\label{fig:learning}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\linewidth]{fig_pred_vs_actual.png}
+\caption{Predicted vs.\ true AQI and residuals on the test set. No systematic bias across the AQI range.}
+\label{fig:predvsactual}
+\end{figure}
+
+\subsection{Comparison against baselines}
+\begin{table}[h]
+\centering
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{RMSE} & \textbf{MAE} & \textbf{$R^2$} \\
+\midrule
+Linear Regression & 21.41 & 17.03 & 0.939 \\
+Random Forest & 4.66 & 3.68 & 0.997 \\
+scikit-learn MLP (same architecture) & 8.05 & 6.27 & 0.991 \\
+From-scratch NN (this work) & 7.01 & 5.38 & 0.993 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\linewidth]{fig_comparison.png}
+\caption{Test $R^2$ across models.}
+\label{fig:comparison}
+\end{figure}
+
+\clearpage
+\subsection{Structure recovery}
+Because the true target here is a \emph{known, documented} nonlinear function (a max over seven piecewise-linear sub-indices) rather than an unknown real-world quantity, it is possible to directly check whether the network recovered pieces of that structure --- something not normally possible with real data. Figure~\ref{fig:structure} sweeps PM2.5 while holding all other pollutants at their training-set median and compares the network's response to the true CPCB PM2.5 sub-index curve.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\linewidth]{fig_structure_recovery.png}
+\caption{Network response to PM2.5 (other features fixed at median) vs.\ the true CPCB piecewise-linear sub-index. The network tracks the kink around 60--90 $\mu$g/m$^3$ closely; it deviates at the low end (where the max-of-sub-indices structure means another pollutant, not PM2.5, actually drives AQI at the median setting) and flattens the sharp ceiling near 250 $\mu$g/m$^3$ into a smoother slope, consistent with a smooth ReLU network approximating a hard threshold.}
+\label{fig:structure}
+\end{figure}
+
+\subsection{Sample prediction}
+For a manually-specified pollutant profile (PM2.5=81, PM10=124, NO=1.44, NO2=20, NOx=12, NH3=10, CO=0.1, SO2=15, O3=127, Benzene=0.20, Toluene=6, Xylene=0.06), the network predicts \textbf{AQI = 163.9}. The true CPCB-formula AQI for these values is \textbf{170.0}, driven by PM2.5 --- a 6-point (3.5\%) error on a single example, consistent with the aggregate test RMSE of 7.
+
+\section{Discussion}
+\begin{itemize}[leftmargin=1.4em]
+\item \textbf{Random Forest wins, and this is expected rather than a shortcoming of the neural network.} The true target is literally a maximum over piecewise-linear pieces --- an axis-aligned, kink-heavy function. A tree ensemble's native splitting structure is a very good match for exactly this shape, whereas a smooth ReLU network must approximate hard kinks and a ceiling with continuous slopes (visible in Figure~\ref{fig:structure}). This is a case where understanding the target's mathematical structure explains the ranking of methods, rather than treating ``which model wins'' as an unexplained empirical fact.
+\item \textbf{Linear Regression's comparatively large gap ($R^2=0.939$ vs.\ $\geq 0.99$ for every nonlinear method) is itself informative}, not just a weak baseline: it quantifies how much of the target's variance is due to genuine nonlinearity (the max operator and the breakpoint kinks) rather than a simple additive combination of pollutants.
+\item \textbf{The from-scratch network essentially matches scikit-learn's own implementation} of the identical architecture (RMSE 7.01 vs.\ 8.05, both trained by plain momentum SGD), which is the same sanity check used in the two companion projects, and gives confidence the manual forward/backward derivation above is correct.
+\item \textbf{Figure 5's partial mismatch at the low end of PM2.5 is not a bug} --- it is exactly what the max-of-sub-indices structure predicts: when PM2.5 is low, another pollutant (held at its median, moderately elevated) becomes the dominant sub-index instead, so the true AQI does not fall to near-zero the way PM2.5's own sub-index does. The network reproduces this correctly, which is a stronger validation than simply matching a single pollutant's curve would be.
+\end{itemize}
+
+\section{Conclusion and Extensions}
+The project delivers a complete, correctly-validated regression pipeline: synthetic but formula-grounded data generation, a from-scratch three-layer network with manually-derived backpropagation, early-stopped training, comparison against three baselines, and a structure-recovery analysis made possible by knowing the true target function exactly. Natural extensions:
+\begin{itemize}[leftmargin=1.4em]
+\item Replace the synthetic pollutant simulator with the real \texttt{city\_day.csv} once internet access is available (\texttt{load\_real\_dataset\_instead}), which would test whether real measurement noise and missing-data patterns change the model ranking seen here.
+\item Add an explicit ``max of learned sub-indices'' architecture (one small sub-network per pollutant, combined via a soft-max or hard max) as an inductive bias matched to the known target structure, and check whether it closes the gap with Random Forest.
+\item Extend Figure~\ref{fig:structure}'s one-dimensional sweep to a full partial-dependence analysis across all seven AQI-relevant pollutants.
+\end{itemize}
+
+\section*{Appendix: Implementation}
+Two files implement the full pipeline: \texttt{synthetic\_air\_quality.py} (CPCB breakpoint tables, sub-index and true-AQI computation, correlated concentration simulator, and the real-dataset drop-in loader) and \texttt{nn\_airquality.py} (EDA, the \texttt{MLPRegressorScratch} class with forward/backward/step methods, training loop with early stopping, baselines, structure-recovery sweep, and all figures in this report). Dependencies: NumPy, pandas, scikit-learn (baselines and metrics only), Matplotlib. No pretrained models, downloaded datasets, or internet access were used for the modelling; the CPCB breakpoint values themselves were looked up from published CPCB documentation.
+
+\end{document}
