@@ -1,4 +1,4 @@
-# Predicting Air Quality with Neural Networks — from First Principles
+# Predicting Air Quality with Neural Networks
 
 A feedforward neural network predicting India's Air Quality Index (AQI) from
 12 pollutant measurements — implemented entirely from scratch in NumPy,
